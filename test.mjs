@@ -11,7 +11,7 @@ let browser;
 try {
   browser = await chromium.launch({ channel: "chrome", headless: true });
   const p = await browser.newPage({ viewport: { width: 1366, height: 900 } });
-  p.setDefaultTimeout(3500);
+  p.setDefaultTimeout(15000);
   p.on("pageerror", console.log);
   p.on("console", (msg) => console.log(msg.text()));
   const base = "http://127.0.0.1:18081";

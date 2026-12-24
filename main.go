@@ -16,6 +16,7 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 	"io"
 	"io/fs"
@@ -147,7 +148,7 @@ func router(db *gorm.DB, online bool) *gin.Engine {
 		token, _ := c.Cookie("sid")
 		var s Session
 		var u User
-		if token == "" || db.First(&s, "token = ? AND until > ?", token, time.Now()).Error != nil || db.Omit("Photo").First(&u, s.UserID).Error != nil {
+		if token == "" || db.Where("token = ?", token).Where(clause.Gt{Column: "until", Value: time.Now()}).First(&s).Error != nil || db.Omit("Photo").First(&u, s.UserID).Error != nil {
 			return nil
 		}
 		return &u
@@ -230,7 +231,7 @@ func router(db *gorm.DB, online bool) *gin.Engine {
 		b := make([]byte, 32)
 		rand.Read(b)
 		token := hex.EncodeToString(b)
-		db.Where("until <= ?", time.Now()).Delete(&Session{})
+		db.Where(clause.Lte{Column: "until", Value: time.Now()}).Delete(&Session{})
 		if db.Create(&Session{token, u.ID, time.Now().Add(8 * time.Hour)}).Error != nil {
 			fail(c, 500, "Gagal membuat sesi")
 			return

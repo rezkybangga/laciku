@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	mysqldriver "github.com/go-sql-driver/mysql"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -115,8 +117,12 @@ func router(db *gorm.DB, online bool) *gin.Engine {
 		})
 		return r
 	}
-	if e := db.AutoMigrate(&User{}, &Session{}, &Archive{}, &School{}, &Activity{}, &InboxState{}); e != nil {
-		panic("database migration failed")
+	// TiDB is provisioned by laciku-tidb.sql. Never alter the production
+	// schema as a side effect of starting a serverless instance.
+	if db.Dialector.Name() != "mysql" {
+		if e := db.AutoMigrate(&User{}, &Session{}, &Archive{}, &School{}, &Activity{}, &InboxState{}); e != nil {
+			panic("database migration failed")
+		}
 	}
 	api := r.Group("/api", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
@@ -147,7 +153,12 @@ func router(db *gorm.DB, online bool) *gin.Engine {
 		return &u
 	}
 	api.GET("/state", func(c *gin.Context) {
-		c.JSON(200, gin.H{"setup": count(db) == 0, "online": online, "user": current(c)})
+		n := count(db)
+		if n < 0 {
+			fail(c, 503, "Database belum dapat diakses")
+			return
+		}
+		c.JSON(200, gin.H{"setup": n == 0, "online": online, "user": current(c)})
 	})
 	create := func(c *gin.Context, first bool) (User, bool) {
 		var u User
@@ -177,6 +188,10 @@ func router(db *gorm.DB, online bool) *gin.Engine {
 			}
 			if first && count(tx) != 0 {
 				return errors.New("setup")
+			}
+			if first && tx.Dialector.Name() == "mysql" {
+				// Concurrent first-account requests must compete for the same key.
+				u.ID = 1
 			}
 			if err := tx.Create(&u).Error; err != nil {
 				return err
@@ -447,10 +462,22 @@ func main() {
 		if dsn == "" {
 			dsn = os.Getenv("POSTGRES_URL")
 		}
-		if dsn == "" {
+		if tidb := strings.TrimSpace(os.Getenv("TIDB_DSN")); tidb != "" {
+			cfg, err := mysqldriver.ParseDSN(tidb)
+			if err != nil || cfg.DBName == "" || cfg.Net != "tcp" {
+				log.Fatal("Invalid TiDB configuration")
+			}
+			cfg.TLSConfig = "true"
+			cfg.TLS = nil
+			cfg.ParseTime = true
+			cfg.Timeout = 10 * time.Second
+			cfg.ClientFoundRows = true
+			driver = mysql.New(mysql.Config{DSN: cfg.FormatDSN(), SkipInitializeWithVersion: true})
+		} else if dsn == "" {
 			log.Fatal(router(nil, true).Run(address))
+		} else {
+			driver = postgres.New(postgres.Config{DSN: dsn, PreferSimpleProtocol: true})
 		}
-		driver = postgres.New(postgres.Config{DSN: dsn, PreferSimpleProtocol: true})
 	} else if path == ":memory:" {
 		address = "127.0.0.1:18081"
 	}

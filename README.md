@@ -46,6 +46,17 @@ Versi lokal ini untuk satu sekolah di satu komputer. Semua akun yang masuk dapat
 
 Untuk mencadangkan, hentikan server dengan Ctrl+C di jendela server atau akhiri proses laciku.exe melalui Task Manager jika berjalan di latar belakang. Salin **laciku.db** di sebelah aplikasi ke lokasi cadangan terlindungi. File tersebut juga memuat lampiran, foto, akun dan sesi. Untuk pemulihan, hentikan server dan simpan salinan database saat ini sebelum menggantinya dengan salinan cadangan. Jangan membagikan database bersama aplikasi.
 
+## Vercel dan TiDB Cloud
+
+Versi online menggunakan database terpisah dari SQLite lokal. Jalankan `laciku-tidb.sql` pada database TiDB sebelum deployment. Aplikasi tidak mengubah skema TiDB saat dijalankan.
+
+1. Tetapkan `TIDB_DSN` sebagai Secret Production di Vercel dengan format `USER:PASSWORD@tcp(HOST:4000)/laciku?charset=utf8mb4&tls=true&parseTime=true`. Gunakan akun khusus aplikasi dengan akses baca dan tulis hanya ke database tersebut.
+2. Tetapkan `LACIKU_SETUP_KEY` sebagai Secret Production acak minimal 24 karakter. Jangan menyimpan nilai rahasia dalam Git.
+3. Deploy ulang. Buka **Masuk** dan gunakan kode aktivasi tersebut untuk mendaftarkan Superadmin pertama. Setelah akun dibuat, gunakan email dan kata sandi akun untuk masuk.
+4. Batas unggahan online adalah 4 MB per dokumen. Gambar besar dikompres otomatis. Foto profil dan logo dibatasi 2 MB.
+
+Jika `TIDB_DSN` tidak ada, backend online menggunakan `DATABASE_URL` atau `POSTGRES_URL` untuk PostgreSQL. Tanpa konfigurasi database, aplikasi online hanya menyediakan pratinjau.
+
 ## Pengembangan
 
 Gunakan Go sesuai go.mod, Node.js 24, pnpm dan Chrome untuk pengujian. Dari direktori proyek jalankan perintah berikut di PowerShell setelah menghentikan server lama.

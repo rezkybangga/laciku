@@ -1,13 +1,14 @@
 const MB = 1024 * 1024;
 export const size = file => (file.size/MB).toFixed(2) + " MB";
 
-export async function prepareUpload(file, profile) {
+export async function prepareUpload(file, profile, online=false) {
   if (!profile && file.type==="application/pdf") {
-    if (file.size>50*MB) throw Error("PDF melebihi batas 50 MB.");
+    const limit=online?4:50;
+    if (file.size>limit*MB) throw Error("PDF melebihi batas "+limit+" MB.");
     return file;
   }
   if (!["image/jpeg","image/png"].includes(file.type)) throw Error("Format berkas tidak didukung.");
-  const target=(profile?2:15)*MB;
+  const target=(profile?2:online?4:15)*MB;
   if (file.size<=target) return file;
   const image=await createImageBitmap(file);
   try {

@@ -73,7 +73,11 @@ func features(auth, admin *gin.RouterGroup, db *gorm.DB, me func(*gin.Context) *
 			fail(c, 400, "Notifikasi tidak ditemukan")
 			return
 		}
-		if db.Exec("INSERT INTO inbox_states(user_id,last_read) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET last_read=excluded.last_read WHERE inbox_states.last_read < excluded.last_read", id, latest.ID).Error != nil {
+		sql := "INSERT INTO inbox_states(user_id,last_read) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET last_read=excluded.last_read WHERE inbox_states.last_read < excluded.last_read"
+		if db.Dialector.Name() == "mysql" {
+			sql = "INSERT INTO inbox_states(user_id,last_read) VALUES (?,?) ON DUPLICATE KEY UPDATE last_read=GREATEST(last_read,VALUES(last_read))"
+		}
+		if db.Exec(sql, id, latest.ID).Error != nil {
 			fail(c, 500, "Gagal menandai notifikasi")
 			return
 		}

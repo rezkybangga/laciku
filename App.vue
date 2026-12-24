@@ -205,6 +205,7 @@ async function api(path, data, method) {
     opt.body = body;
   }
   const res = await fetch("/api/" + path, opt);
+  if(res.status===413)throw Error("Berkas terlalu besar untuk unggahan ini.");
   if (res.status === 204) return;
   const obj = await res.json();
   if (!res.ok) {
@@ -328,7 +329,7 @@ async function choose(e) {
   if(!raw)return;
   try{
     const profile=["Profil Saya","Identitas Sekolah"].includes(page.value);
-    const prepared=await prepareUpload(raw,profile);
+    const prepared=await prepareUpload(raw,profile,online.value);
     if(version!==uploadVersion)return;
     file.value=prepared;
     if(profile){preview.value=URL.createObjectURL(prepared);form.value.RemoveLogo=false}
@@ -347,7 +348,7 @@ async function uploadBatch(){
     row.error="";
     progress.value="Mengunggah "+(i+1)+" / "+list.length;
     try{
-      const File=await prepareUpload(row.source,false);
+      const File=await prepareUpload(row.source,false,online.value);
       await api("archives",{...form.value,Title:row.Title,Code:row.Code,File});
       row.done=true;
     }catch(e){if(!user.value)throw e;row.error=e.message}
@@ -969,7 +970,7 @@ async function copyNip(){
             /></label>
             <label>Keterangan<textarea :disabled="busy" v-model="form.Note" /></label>
             <label
-              ><span v-if="!form.ID" class="flex gap-2 items-center mb-2"><CloudUpload/>Pilih satu atau beberapa berkas</span>PDF (maks. 50 MB), JPG atau PNG · Kompresi otomatis di atas 15 MB<input
+              ><span v-if="!form.ID" class="flex gap-2 items-center mb-2"><CloudUpload/>Pilih satu atau beberapa berkas</span>PDF (maks. {{online?4:50}} MB), JPG atau PNG · Kompresi gambar otomatis di atas {{online?4:15}} MB<input
                 type="file"
                 :multiple="!form.ID"
                 :disabled="busy"
@@ -1077,5 +1078,6 @@ async function copyNip(){
     </div>
   </div>
 </template>
+
 
 

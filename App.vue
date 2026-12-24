@@ -113,6 +113,7 @@ const user = ref(null),
   show = ref(false),
   preview = ref("");
 const demo = computed(() => !user.value);
+const previewOnly=ref(false), online=ref(false);
 const school=ref({}), trash=ref([]), historyRows=ref([]), more=ref(false), inbox=ref({items:[],unread:0,last:0});
 const batch=ref([]),progress=ref("");
 const stamp=d=>new Date(d).toLocaleString("id-ID",{dateStyle:"medium",timeStyle:"short"});
@@ -217,6 +218,9 @@ async function api(path, data, method) {
 }
 async function load() {
   const state = await api("state");
+  previewOnly.value=!!state.preview;
+  online.value=!!state.online;
+  if(previewOnly.value)return;
   setup.value = state.setup;
   user.value = state.user;
   if (user.value) {
@@ -271,6 +275,7 @@ function open(name, data = {}) {
   modal.value = name;
 }
 function login() {
+  if(previewOnly.value){notify("Mode pratinjau. Database online belum terhubung.");return}
   open(setup.value ? "Buat Superadmin" : "Masuk");
 }
 async function go(p, c = "") {
@@ -819,7 +824,8 @@ async function copyNip(){
             </table>
           </div>
         </div>
-        <p v-if="demo" class="demo">
+        <p v-if="previewOnly" class="demo"><Info/>Pratinjau dengan data contoh. Database online belum terhubung.</p>
+        <p v-else-if="demo" class="demo">
           <Info />Data contoh ·
           {{ setup ? "Buat akun Superadmin pertama" : "Masuk" }} untuk mengelola
           arsip sekolah.
@@ -999,6 +1005,9 @@ async function copyNip(){
               Siapkan akun pertama sekolah Anda. Arsip baru akan dimulai tanpa
               data contoh.
             </p>
+            <label v-if="online && modal==='Buat Superadmin'">Kode aktivasi sekolah
+              <input v-model="form.SetupKey" type="password" autocomplete="off" required minlength="24">
+            </label>
             <template v-if="modal!=='Ganti Password'">
               <template v-if="modal !== 'Masuk'"
                 ><label

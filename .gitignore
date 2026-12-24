@@ -16,3 +16,6 @@ uploads/
 backups/
 *.pem
 *.key
+
+.vercel
+.env*

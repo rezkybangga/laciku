@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
+	"crypto/subtle"
 	"embed"
 	"encoding/hex"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"io"
@@ -93,10 +95,7 @@ func upload(c *gin.Context, photo bool) (string, []byte, error) {
 	}
 	return f.Filename, data, nil
 }
-func router(db *gorm.DB) *gin.Engine {
-	if e := db.AutoMigrate(&User{}, &Session{}, &Archive{}, &School{}, &Activity{}, &InboxState{}); e != nil {
-		panic(e)
-	}
+func router(db *gorm.DB, online bool) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Recovery())
 	assets, err := fs.Sub(frontend, "dist/assets")
@@ -109,6 +108,16 @@ func router(db *gorm.DB) *gin.Engine {
 	}
 	r.GET("/", func(c *gin.Context) { c.Data(200, "text/html; charset=utf-8", index) })
 	r.StaticFS("/assets", http.FS(assets))
+	if db == nil {
+		r.GET("/api/state", func(c *gin.Context) {
+			c.Header("Cache-Control", "no-store")
+			c.JSON(200, gin.H{"preview": true})
+		})
+		return r
+	}
+	if e := db.AutoMigrate(&User{}, &Session{}, &Archive{}, &School{}, &Activity{}, &InboxState{}); e != nil {
+		panic("database migration failed")
+	}
 	api := r.Group("/api", func(c *gin.Context) {
 		c.Header("Cache-Control", "no-store")
 		c.Header("X-Content-Type-Options", "nosniff")
@@ -137,7 +146,9 @@ func router(db *gorm.DB) *gin.Engine {
 		}
 		return &u
 	}
-	api.GET("/state", func(c *gin.Context) { c.JSON(200, gin.H{"setup": count(db) == 0, "user": current(c)}) })
+	api.GET("/state", func(c *gin.Context) {
+		c.JSON(200, gin.H{"setup": count(db) == 0, "online": online, "user": current(c)})
+	})
 	create := func(c *gin.Context, first bool) (User, bool) {
 		var u User
 		u.Name = strings.TrimSpace(c.PostForm("Name"))
@@ -159,6 +170,11 @@ func router(db *gorm.DB) *gin.Engine {
 		}
 		u.Hash = hash
 		e = db.Transaction(func(tx *gorm.DB) error {
+			if first && tx.Dialector.Name() == "postgres" {
+				if err := tx.Exec("LOCK TABLE users IN EXCLUSIVE MODE").Error; err != nil {
+					return err
+				}
+			}
 			if first && count(tx) != 0 {
 				return errors.New("setup")
 			}
@@ -180,6 +196,13 @@ func router(db *gorm.DB) *gin.Engine {
 	api.POST("/login", func(c *gin.Context) {
 		var u User
 		if c.PostForm("setup") == "true" {
+			if online {
+				key := os.Getenv("LACIKU_SETUP_KEY")
+				if len(key) < 24 || subtle.ConstantTimeCompare([]byte(key), []byte(c.PostForm("SetupKey"))) != 1 {
+					fail(c, 403, "Kode aktivasi salah atau belum dikonfigurasi")
+					return
+				}
+			}
 			var ok bool
 			u, ok = create(c, true)
 			if !ok {
@@ -199,7 +222,7 @@ func router(db *gorm.DB) *gin.Engine {
 		}
 		c.SetSameSite(http.SameSiteStrictMode)
 		record(db, &u, "masuk ke aplikasi", "", false, 0)
-		c.SetCookie("sid", token, 28800, "/", "", c.Request.TLS != nil, true)
+		c.SetCookie("sid", token, 28800, "/", "", online || c.Request.TLS != nil, true)
 		c.JSON(200, u)
 	})
 	auth := api.Group("", func(c *gin.Context) {
@@ -215,7 +238,7 @@ func router(db *gorm.DB) *gin.Engine {
 		t, _ := c.Cookie("sid")
 		db.Delete(&Session{}, "token = ?", t)
 		record(db, me(c), "keluar dari aplikasi", "", false, 0)
-		c.SetCookie("sid", "", -1, "/", "", false, true)
+		c.SetCookie("sid", "", -1, "/", "", online, true)
 		c.Status(204)
 	})
 	auth.GET("/staff", func(c *gin.Context) {
@@ -224,7 +247,7 @@ func router(db *gorm.DB) *gin.Engine {
 			Name, Position, School, JobDesk string
 			HasPhoto                        bool
 		}
-		if db.Model(&User{}).Select("id,name,position,school,job_desk,coalesce(length(photo),0)>0 as has_photo").Order("name COLLATE NOCASE, id").Find(&people).Error != nil {
+		if db.Model(&User{}).Select("id,name,position,school,job_desk,coalesce(length(photo),0)>0 as has_photo").Order("lower(name), id").Find(&people).Error != nil {
 			fail(c, 500, "Profil SDM gagal dimuat")
 			return
 		}
@@ -411,16 +434,32 @@ func main() {
 		}
 		path = filepath.Join(filepath.Dir(exe), "laciku.db")
 	}
-	db, e := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	address := "127.0.0.1:8080"
+	online := os.Getenv("VERCEL") == "1" || os.Getenv("PORT") != ""
+	var driver gorm.Dialector = sqlite.Open(path)
+	if online {
+		port := os.Getenv("PORT")
+		if port == "" {
+			port = "8080"
+		}
+		address = ":" + port
+		dsn := os.Getenv("DATABASE_URL")
+		if dsn == "" {
+			dsn = os.Getenv("POSTGRES_URL")
+		}
+		if dsn == "" {
+			log.Fatal(router(nil, true).Run(address))
+		}
+		driver = postgres.New(postgres.Config{DSN: dsn, PreferSimpleProtocol: true})
+	} else if path == ":memory:" {
+		address = "127.0.0.1:18081"
+	}
+	db, e := gorm.Open(driver, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if e != nil {
-		log.Fatal(e)
+		log.Fatal("Database connection failed")
 	}
 	pool, _ := db.DB()
 	pool.SetMaxOpenConns(1)
-	address := "127.0.0.1:8080"
-	if path == ":memory:" {
-		address = "127.0.0.1:18081"
-	}
 	log.Println("LaciKu http://" + address)
-	log.Fatal(router(db).Run(address))
+	log.Fatal(router(db, online).Run(address))
 }
